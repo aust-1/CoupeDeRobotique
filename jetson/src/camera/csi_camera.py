@@ -1,6 +1,7 @@
 """Simplified CSI camera module for Jetson Nano with IMX219."""
 
 import os
+
 # Suppress benign OpenCV/GStreamer warning "Cannot query video position"
 # on live camera sources. Must be set BEFORE importing cv2.
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
@@ -111,8 +112,7 @@ class CSICamera:
 
         mode = "GRAY8" if grayscale else "BGR"
         print(
-            f"🎥 CSI Camera {CSI_WIDTH}x{CSI_HEIGHT}"
-            f" @ {CSI_FPS}fps ({mode})",
+            f"🎥 CSI Camera {CSI_WIDTH}x{CSI_HEIGHT} @ {CSI_FPS}fps ({mode})",
         )
 
         self.cam = cv2.VideoCapture(gst_pipeline, cv2.CAP_GSTREAMER)
@@ -207,11 +207,18 @@ class CSICamera:
         """
         size = (CSI_WIDTH, CSI_HEIGHT)
         self.new_camera_matrix, _ = cv2.getOptimalNewCameraMatrix(
-            camera_matrix, dist_coeffs, size, alpha,
+            camera_matrix,
+            dist_coeffs,
+            size,
+            alpha,
         )
         self.undistort_map1, self.undistort_map2 = cv2.initUndistortRectifyMap(
-            camera_matrix, dist_coeffs, None,
-            self.new_camera_matrix, size, cv2.CV_16SC2,
+            camera_matrix,
+            dist_coeffs,
+            None,
+            self.new_camera_matrix,
+            size,
+            cv2.CV_16SC2,
         )
         print(f"✅ Undistortion maps précalculées (alpha={alpha})")
         return self.new_camera_matrix
@@ -221,7 +228,9 @@ class CSICamera:
         if self.undistort_map1 is None:
             return frame
         return cv2.remap(
-            frame, self.undistort_map1, self.undistort_map2,
+            frame,
+            self.undistort_map1,
+            self.undistort_map2,
             cv2.INTER_LINEAR,
         )
 
@@ -343,14 +352,20 @@ class CSICamera:
             bar_w = 400
             cv2.rectangle(display, (10, 10), (10 + bar_w, 40), (50, 50, 50), -1)
             cv2.rectangle(
-                display, (10, 10),
-                (10 + int(bar_w * progress_pct), 40), (0, 200, 0), -1,
+                display,
+                (10, 10),
+                (10 + int(bar_w * progress_pct), 40),
+                (0, 200, 0),
+                -1,
             )
             cv2.putText(
                 display,
                 f"{captured}/{num_images} ({progress_pct * 100:.0f}%)",
                 (10 + bar_w + 10, 32),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2,
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (255, 255, 255),
+                2,
             )
 
             # Couverture minimap
@@ -391,7 +406,9 @@ class CSICamera:
                     last_capture_time = now
                     print(f"✓ Image {captured}/{num_images} (auto)")
                     # Flash vert
-                    cv2.rectangle(display, (0, 0), (CSI_WIDTH, CSI_HEIGHT), (0, 255, 0), 8)
+                    cv2.rectangle(
+                        display, (0, 0), (CSI_WIDTH, CSI_HEIGHT), (0, 255, 0), 8
+                    )
 
                 status = "AUTO-CAPTURE" if (sharp_ok and coverage_ok) else "En attente"
                 if not sharp_ok:
@@ -400,13 +417,23 @@ class CSICamera:
                     status = "Zone saturee, bougez"
 
                 cv2.putText(
-                    display, f"{status} | Nettete: {sharpness:.0f}",
-                    (10, 220), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2,
+                    display,
+                    f"{status} | Nettete: {sharpness:.0f}",
+                    (10, 220),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    color,
+                    2,
                 )
             else:
                 cv2.putText(
-                    display, "Pas de motif detecte",
-                    (10, 220), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2,
+                    display,
+                    "Pas de motif detecte",
+                    (10, 220),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6,
+                    (0, 0, 255),
+                    2,
                 )
 
             if display_writer is not None:

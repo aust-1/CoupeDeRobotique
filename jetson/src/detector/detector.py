@@ -930,7 +930,9 @@ class ArucoDetector:
             if ds > 1.0:
                 new_w = int(gray.shape[1] / ds)
                 new_h = int(gray.shape[0] / ds)
-                gray_det = cv2.resize(gray, (new_w, new_h), interpolation=cv2.INTER_AREA)
+                gray_det = cv2.resize(
+                    gray, (new_w, new_h), interpolation=cv2.INTER_AREA
+                )
             else:
                 gray_det = gray
         mark(f"preproc+downscale x{ds:.1f}")

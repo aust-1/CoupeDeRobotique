@@ -107,9 +107,7 @@ _DISPLAY_IN_ENV = bool(
     os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"),
 )
 HAS_DISPLAY = (
-    _DISPLAY_IN_ENV
-    and not _RUNNING_AS_ROOT
-    and parse_bool("USE_CV2_IMSHOW", False)
+    _DISPLAY_IN_ENV and not _RUNNING_AS_ROOT and parse_bool("USE_CV2_IMSHOW", False)
 )
 
 # Résolution pour le writer GStreamer (doit correspondre à la caméra)
@@ -174,8 +172,10 @@ def find_zone_for_kapla(x, y, tolerance):
     """Retourne l'id_zone si (x, y) est dans une zone (avec tolérance), sinon -1."""
     for zone in _ALL_ZONES:
         zx, zy = zone["position"]
-        if (zx - tolerance <= x <= zx + zone["width"] + tolerance
-                and zy - tolerance <= y <= zy + zone["height"] + tolerance):
+        if (
+            zx - tolerance <= x <= zx + zone["width"] + tolerance
+            and zy - tolerance <= y <= zy + zone["height"] + tolerance
+        ):
             return zone["id_zone"]
     return -1
 
@@ -283,12 +283,12 @@ def generate_fake_detected_world():
     cycle = time.time() % 4.0
     if cycle < 2.0:
         progress = cycle / 2.0  # 0 -> 1
-        robot1_angle = 0.0       # face droite
-        robot6_angle = math.pi   # face gauche
+        robot1_angle = 0.0  # face droite
+        robot6_angle = math.pi  # face gauche
     else:
         progress = (cycle - 2.0) / 2.0  # 0 -> 1
-        robot1_angle = math.pi   # demi-tour
-        robot6_angle = 0.0       # demi-tour
+        robot1_angle = math.pi  # demi-tour
+        robot6_angle = 0.0  # demi-tour
 
     # Robot bleu (ID 1): aller-retour sur X entre 0.8 et 1.8
     if cycle < 2.0:
@@ -494,8 +494,7 @@ def calibrate_camera() -> None:
         )
         if display_writer is None:
             print(
-                "⚠️  Aucun sink GStreamer pour l'affichage."
-                " Calibration sans preview.",
+                "⚠️  Aucun sink GStreamer pour l'affichage. Calibration sans preview.",
             )
 
     save_path = str(_SCRIPT_DIR / CALIBRATION_FILE)
@@ -546,7 +545,8 @@ def detect_aruco() -> None:
         effective_camera_matrix = cam_matrix
         if cam_matrix is not None and dist_coeffs is not None:
             effective_camera_matrix = camera.init_undistort_maps(
-                cam_matrix, dist_coeffs,
+                cam_matrix,
+                dist_coeffs,
                 alpha=parse_float("UNDISTORT_ALPHA", 0.0),
             )
 
@@ -560,11 +560,13 @@ def detect_aruco() -> None:
         # Configuration détection avancée depuis .env
         detector.multiscale_enabled = parse_bool("MULTISCALE_DETECTION", True)
         detector.multiscale_min_markers = parse_int(
-            "MULTISCALE_MIN_MARKERS", 50,
+            "MULTISCALE_MIN_MARKERS",
+            50,
         )
         if parse_bool("TEMPORAL_SMOOTHING", True):
             detector.marker_carry_frames = parse_int(
-                "MARKER_CARRY_FRAMES", 2,
+                "MARKER_CARRY_FRAMES",
+                2,
             )
         else:
             detector.marker_carry_frames = 0
@@ -652,8 +654,7 @@ def detect_aruco() -> None:
             )
             if gst_writer.isOpened():
                 print(
-                    f"📡 Stream UDP H.264 vers "
-                    f"{STREAM_HOST}:{STREAM_PORT}",
+                    f"📡 Stream UDP H.264 vers {STREAM_HOST}:{STREAM_PORT}",
                 )
             else:
                 print("⚠️  Échec ouverture stream UDP")
@@ -670,8 +671,7 @@ def detect_aruco() -> None:
             )
             if gst_writer is None:
                 print(
-                    "⚠️  Aucun sink GStreamer"
-                    " disponible pour l'affichage",
+                    "⚠️  Aucun sink GStreamer disponible pour l'affichage",
                 )
     if HAS_DISPLAY and SHOW_ARENA:
         cv2.namedWindow("Arena", cv2.WINDOW_NORMAL)
@@ -699,7 +699,10 @@ def detect_aruco() -> None:
     kb_stop = None
     if lora is not None:
         kb_stop = start_keyboard_thread(
-            lora, match_state, _get_detected_world, _get_robot_speeds,
+            lora,
+            match_state,
+            _get_detected_world,
+            _get_robot_speeds,
         )
         print(
             "⌨️  Commandes clavier actives : "
@@ -817,7 +820,9 @@ def detect_aruco() -> None:
             # Msg 5 : envoi continu pendant le match uniquement
             if match_state.match_started and not match_state.is_over():
                 msg = build_lora_message(
-                    detected_world, robot_speeds, ZONE_TOLERANCE_M,
+                    detected_world,
+                    robot_speeds,
+                    ZONE_TOLERANCE_M,
                 )
                 if lora is not None:
                     lora.queue_send(msg)

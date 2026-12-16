@@ -26,18 +26,17 @@ def ensure_x_session() -> bool:
         True si une session X/Wayland est disponible, False sinon.
     """
     x_socket_dir = Path("/tmp/.X11-unix")  # noqa: S108
-    x_socket_exists = (
-        any(x_socket_dir.glob("X*"))
-        if x_socket_dir.exists()
-        else False
-    )
+    x_socket_exists = any(x_socket_dir.glob("X*")) if x_socket_dir.exists() else False
     try:
-        xorg_running = subprocess.run(
-            ["pgrep", "-x", "Xorg"],
-            check=False,
-            capture_output=True,
-            timeout=1,
-        ).returncode == 0
+        xorg_running = (
+            subprocess.run(
+                ["pgrep", "-x", "Xorg"],
+                check=False,
+                capture_output=True,
+                timeout=1,
+            ).returncode
+            == 0
+        )
     except (subprocess.SubprocessError, FileNotFoundError):
         xorg_running = False
 
@@ -113,16 +112,9 @@ def make_display_writer(
         render_height = height // 2
 
     caps_in = (
-        f"video/x-raw, format=BGR,"
-        f" width={width},"
-        f" height={height},"
-        f" framerate={fps}/1"
+        f"video/x-raw, format=BGR, width={width}, height={height}, framerate={fps}/1"
     )
-    scale = (
-        f"videoscale ! video/x-raw,"
-        f" width={render_width},"
-        f" height={render_height}"
-    )
+    scale = f"videoscale ! video/x-raw, width={render_width}, height={render_height}"
     sink_pipelines = {
         "xvimagesink": (
             f"appsrc is-live=true format=time ! {caps_in} ! "
