@@ -7,15 +7,15 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import matplotlib.pyplot as plt
 import numpy as np
-from loggerplusplus import Logger, LogLevels, time_tracker
+from loggerplusplus import LogLevels, time_tracker
 from matplotlib.patches import Rectangle as pltRectangle
 from matplotlib.ticker import MaxNLocator
 from pathfinding.core.grid import Grid, GridNode
-from shapely.strtree import STRtree
 
-from geometry import OrientedPoint, Point, Polygon, box
+from geometry import OrientedPoint, Polygon, box
 
 if TYPE_CHECKING:
+    from loggerplusplus import Logger
     from matplotlib.figure import Figure as pltFigure
 
 
@@ -37,7 +37,7 @@ class GridManager:
         chunk_size: int,
         width: int,
         height: int,
-        forbidden_cover_threshold: float = 0.5,
+        forbidden_cover_threshold: float = 0,
     ) -> None:
         """Initializes the grid manager.
 
@@ -49,12 +49,12 @@ class GridManager:
             forbidden_cover_threshold (float, optional): Minimum coverage ratio
                 for a cell to be marked as forbidden. Defaults to 0.5.
         """
-        self.logger: Logger = logger
+        self._logger: Logger = logger
         self.forbidden_cover_threshold: float = forbidden_cover_threshold
 
         # Validate chunk size
         if width % chunk_size or height % chunk_size:
-            self.logger.log(
+            self._logger.log(
                 "[GRID] width and height must be multiples of chunk_size. "
                 "Chunk size will be adjusted to the nearest multiple.",
                 LogLevels.ERROR,
@@ -89,7 +89,7 @@ class GridManager:
             ],
         )
 
-    @time_tracker(lambda self: self.logger)
+    @time_tracker(lambda self: self._logger)
     def __mark_zone(
         self,
         grid: Grid,
@@ -100,19 +100,18 @@ class GridManager:
         grid = copy.deepcopy(grid)
         minx, miny, maxx, maxy = polygon_to_mark.bounds
 
-        min_col, max_col = (
-            int((self.absolute_width - maxx) // self.chunk_size),
-            int((self.absolute_width - minx) // self.chunk_size),
-        )
-        min_row, max_row = int(miny // self.chunk_size), int(maxy // self.chunk_size)
+        min_col = max(0, int(minx // self.chunk_size))
+        max_col = min(self.grid_width - 1, int((maxx - 1e-9) // self.chunk_size))
+        min_row = max(0, int(miny // self.chunk_size))
+        max_row = min(self.grid_height - 1, int((maxy - 1e-9) // self.chunk_size))
 
         for row in range(max(min_row, 0), min(max_row + 1, self.grid_height)):
             for col in range(max(min_col, 0), min(max_col + 1, self.grid_width)):
-                actual_col = self.grid_width - 1 - col
+                actual_col = col
                 cell = box(
-                    (self.grid_width - 1 - col) * self.chunk_size,
+                    col * self.chunk_size,
                     row * self.chunk_size,
-                    (self.grid_width - col) * self.chunk_size,
+                    (col + 1) * self.chunk_size,
                     (row + 1) * self.chunk_size,
                 )
 
@@ -135,73 +134,7 @@ class GridManager:
 
         return grid
 
-    @time_tracker(lambda self: self.logger)
-    def __optimized_mark_zone(  # QUESTION: Useless ?
-        self,
-        grid: Grid,
-        polygon_to_mark: Polygon,
-        *,
-        walkable: bool,
-    ) -> Grid:
-        """Marks cells in the grid as forbidden based on intersection with a polygon.
-
-        Args:
-            grid (Grid): The grid to modify.
-            polygon_to_mark (Polygon): The polygon defining forbidden zones.
-            walkable (bool): Whether the cells should be marked as walkable.
-
-        Returns:
-            Grid: Updated grid with forbidden zones marked.
-        """
-        # Precompute polygon bounds and indices
-        minx, miny, maxx, maxy = polygon_to_mark.bounds
-
-        min_col = max(
-            0,
-            int((self.grid_width * self.chunk_size - maxx) // self.chunk_size),
-        )
-        max_col = min(
-            self.grid_width,
-            int((self.grid_width * self.chunk_size - minx) // self.chunk_size) + 1,
-        )
-        min_row = max(0, int(miny // self.chunk_size))
-        max_row = min(self.grid_height, int(maxy // self.chunk_size) + 1)
-
-        # Build STRtree with geometries
-        if walkable and self.static_forbidden_zones:
-            static_zone_tree = STRtree(self.static_forbidden_zones)
-
-        # Iterate over relevant grid cells
-        for row in range(min_row, max_row):
-            for col in range(min_col, max_col):
-                actual_col = self.grid_width - 1 - col
-                cell: Polygon = box(
-                    actual_col * self.chunk_size,
-                    row * self.chunk_size,
-                    (actual_col + 1) * self.chunk_size,
-                    (row + 1) * self.chunk_size,
-                )
-
-                # Check if the polygon intersects the grid cell
-                if polygon_to_mark.intersects(cell):
-                    # Check static forbidden zones if walkable
-                    if walkable and self.static_forbidden_zones:
-                        overlapping_zones: np.ndarray[Any, np.dtype[np.intp]] = (
-                            static_zone_tree.query(cell)
-                        )
-                        # Cast the ndarray to a list of Polygons
-                        overlapping_polygons = [
-                            self.static_forbidden_zones[i] for i in overlapping_zones
-                        ]
-                        if any(zone.intersects(cell) for zone in overlapping_polygons):
-                            continue
-
-                    # Update cell walkable status
-                    grid.nodes[row][actual_col].walkable = walkable
-
-        return grid
-
-    @time_tracker(lambda self: self.logger)
+    @time_tracker(lambda self: self._logger)
     def __update_grid(
         self,
         *,
@@ -314,7 +247,7 @@ class GridManager:
             ),
         )
 
-    @time_tracker(lambda self: self.logger)
+    @time_tracker(lambda self: self._logger)
     def add_forbidden_static_zone(
         self,
         forbidden_zones: Polygon | list[Polygon],
@@ -332,7 +265,7 @@ class GridManager:
         self.not_updated_forbidden_zones.extend(forbidden_zones)
         self.__update_grid(update_static_zones=True)
 
-    @time_tracker(lambda self: self.logger)
+    @time_tracker(lambda self: self._logger)
     def remove_forbidden_static_zone(
         self,
         forbidden_zones_to_remove: Polygon | list[Polygon],
@@ -357,7 +290,7 @@ class GridManager:
             self.static_forbidden_zones,
         )
         if not removed_zones:
-            self.logger.log(
+            self._logger.log(
                 "Call remove zone but no zone removed. Check if you use buffer.",
                 LogLevels.WARNING,
             )
@@ -365,7 +298,7 @@ class GridManager:
         self.not_updated_forbidden_zones.extend(forbidden_zones_to_remove)
         self.__update_grid(update_static_zones=True)
 
-    @time_tracker(lambda self: self.logger)
+    @time_tracker(lambda self: self._logger)
     def update_dynamic_forbidden_zones(self, forbidden_zones: list[Polygon]) -> None:
         """Updates dynamic forbidden zones in the grid.
 
@@ -389,28 +322,28 @@ class GridManager:
             node.y * self.chunk_size + self.half_chunk_size,
         )
 
-    def absolute_coords_to_grid_coords(self, point: OrientedPoint | Point) -> GridNode:
+    def absolute_coords_to_grid_coords(self, point: OrientedPoint) -> GridNode:
         """Convert absolute coordinates to grid coordinates.
 
         Args:
-            point (OrientedPoint | Point): Absolute point to convert.
+            point (OrientedPoint): Absolute point to convert.
 
         Returns:
             GridNode: Corresponding node in the grid.
         """
         return GridNode(int(point.x / self.chunk_size), int(point.y / self.chunk_size))
 
-    def grid_coords_to_absolute_coords(self, node: GridNode) -> Point:
+    def grid_coords_to_absolute_coords(self, node: GridNode) -> OrientedPoint:
         """Convert grid coordinates to absolute coordinates.
 
         Args:
             node (GridNode): Grid node to convert.
 
         Returns:
-            Point: Absolute center point of the node.
+            OrientedPoint: Absolute center point of the node.
         """
         x, y = self.get_grid_node_center(node)
-        return Point(x, y)
+        return OrientedPoint(x, y)
 
     def get_static_grid(self) -> Grid:
         """Return the static grid used for pathfinding.
@@ -432,7 +365,7 @@ class GridManager:
         self,
         *,
         only_static_grid: bool = False,
-        path: list | None = None,
+        path: list[OrientedPoint] | None = None,
         show: bool = True,
         plot: tuple[plt.Axes, pltFigure] | None = None,
     ) -> tuple[plt.Axes, pltFigure]:
@@ -441,7 +374,7 @@ class GridManager:
         Args:
             only_static_grid (bool, optional):
                 Whether to show only the static grid. Defaults to ``False``.
-            path (list | None, optional):
+            path (list[OrientedPoint] | None, optional):
                 Path to draw on the grid, if provided. Defaults to None.
             show (bool, optional):
                 Whether to display the plot. Defaults to ``True``.
@@ -479,7 +412,7 @@ class GridManager:
         ax.set_xticks(range(self.grid_width))
         ax.set_yticks(range(self.grid_height))
 
-        ax.set_xlim(self.grid_width, 0)
+        ax.set_xlim(0, self.grid_width)
         ax.set_ylim(0, self.grid_height)
 
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=25))

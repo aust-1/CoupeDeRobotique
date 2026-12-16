@@ -38,6 +38,9 @@ def get_env_bool(
             The environment variable name to check.
         default (bool):
             The default value to return if the environment variable is not set.
+
+    Returns:
+        bool: The boolean value of the environment variable.
     """
     raw_value = os.getenv(key, str(default))
     return raw_value == "True"
@@ -133,9 +136,13 @@ class CONFIG:
         ROLLING_BASIS_PIDS_CONFIG (dict[str, Any]):
             PID configuration for the rolling basis.
         ROLLING_BASIS_PIDS_LINEAR_POSITION (dict[str, float]):
-            PID settings for linear position
+            PID settings for linear position.
         ROLLING_BASIS_PIDS_ANGULAR_POSITION (dict[str, float]):
             PID settings for angular position.
+        ROLLING_BASIS_PIDS_LEFT_WHEEL_POSITION (dict[str, float]):
+            PID settings for left wheel position.
+        ROLLING_BASIS_PIDS_RIGHT_WHEEL_POSITION (dict[str, float]):
+            PID settings for right wheel position.
 
         ROLLING_BASIS_SPEED_PROFILES_CONFIG (dict[str, Any]):
             Speed profiles configuration for the rolling basis.
@@ -163,6 +170,10 @@ class CONFIG:
         LIDAR_FRONTAL_DETECTION_ANGLE (float): Frontal detection angle for lidar
         LIDAR_SEMI_CIRCULAR_DETECTION_ANGLE (float):
             Semi-circular detection angle for lidar.
+        ULTRASONIC_CONFIG (dict[str, Any]): Ultrasonic sensor configuration.
+        ULTRASONIC_TRIGGER_PIN (int): BCM GPIO pin for HC-SR04 Trigger.
+        ULTRASONIC_ECHO_PIN (int): BCM GPIO pin for HC-SR04 Echo.
+        ULTRASONIC_STOP_DISTANCE (float): Stop distance in centimeters.
 
         ARENA_CONFIG (dict[str, Any]): Arena configuration settings.
         ARENA_BORDER_BUFFER (float): Buffer size for arena borders.
@@ -330,6 +341,12 @@ class CONFIG:
     ROLLING_BASIS_PIDS_ANGULAR_POSITION: dict[str, float] = ROLLING_BASIS_PIDS_CONFIG[
         "angular_position"
     ]
+    ROLLING_BASIS_PIDS_LEFT_WHEEL_POSITION: dict[str, float] = (
+        ROLLING_BASIS_PIDS_CONFIG["left_wheel_position"]
+    )
+    ROLLING_BASIS_PIDS_RIGHT_WHEEL_POSITION: dict[str, float] = (
+        ROLLING_BASIS_PIDS_CONFIG["right_wheel_position"]
+    )
 
     ROLLING_BASIS_SPEED_PROFILES_CONFIG: dict[str, Any] = ROLLING_BASIS_CONFIG[
         "speed_profiles"
@@ -346,7 +363,7 @@ class CONFIG:
             **ROLLING_BASIS_SPEED_PROFILES_LINEAR["default"],
         ),
         angular_speed_profile=BasicSpeedProfile(
-            ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"]["speed"],
+            **ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"],
         ),
     )
     ROLLING_BASIS_SLOW_SPEED_PROFILER: SpeedProfiler = SpeedProfiler(
@@ -354,7 +371,7 @@ class CONFIG:
             **ROLLING_BASIS_SPEED_PROFILES_LINEAR["slow"],
         ),
         angular_speed_profile=BasicSpeedProfile(
-            ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"]["speed"],
+            **ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"],
         ),
     )
     ROLLING_BASIS_SPEED_PROFILER_PID: SpeedProfiler = SpeedProfiler(
@@ -362,7 +379,7 @@ class CONFIG:
             ROLLING_BASIS_SPEED_PROFILES_LINEAR["default"]["max_speed"],
         ),
         angular_speed_profile=BasicSpeedProfile(
-            ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"]["speed"],
+            **ROLLING_BASIS_SPEED_PROFILES_ANGULAR["default"],
         ),
     )
 
@@ -386,6 +403,12 @@ class CONFIG:
     LIDAR_SEMI_CIRCULAR_DETECTION_ANGLE: float = LIDAR_CONFIG[
         "semi_circular_detection_angle"
     ]
+
+    # Ultrasonic front distance sensor
+    ULTRASONIC_CONFIG: dict[str, Any] = SPECIFIC_CONFIG["ultrasonic"]
+    ULTRASONIC_TRIGGER_PIN: int = int(ULTRASONIC_CONFIG["trigger_pin"])
+    ULTRASONIC_ECHO_PIN: int = int(ULTRASONIC_CONFIG["echo_pin"])
+    ULTRASONIC_STOP_DISTANCE: float = float(ULTRASONIC_CONFIG["stop_distance"])
 
     # Arena
     ARENA_CONFIG: dict[str, Any] = CONFIG_STORE[ARENA_CONFIG_KEY]

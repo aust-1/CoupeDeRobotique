@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
 
-import cv2
 from loggerplusplus import Logger
 
-logger = Logger(identifier="MJPEGHandler", follow_logger_manager_rules=True)
+try:
+    import cv2
+except ModuleNotFoundError:
+    cv2: Any = None  # pylint: disable=invalid-name
+
+
+_logger = Logger(identifier="MJPEGHandler", follow_logger_manager_rules=True)
 
 
 class MJPEGHandler(BaseHTTPRequestHandler):
@@ -38,8 +44,17 @@ class MJPEGHandler(BaseHTTPRequestHandler):
         )
 
     def do_GET(self) -> None:  # pylint: disable=invalid-name
-        """Serve the MJPEG stream or index page depending on the path."""
+        """Serve the MJPEG stream or index page depending on the path.
+
+        Raises:
+            RuntimeError: If OpenCV is unavailable for an MJPEG request.
+        """
         if self.path.endswith(".mjpg"):
+            if cv2 is None:
+                raise RuntimeError(
+                    "OpenCV is required to serve MJPEG streams. "
+                    "Install the optional 'opencv-python' dependency.",
+                )
             self.send_response(200)
             self.send_header(
                 "Content-type",
@@ -49,7 +64,7 @@ class MJPEGHandler(BaseHTTPRequestHandler):
             while True:
                 try:
                     if self.current_img is None:
-                        logger.warning("No image to send.")
+                        _logger.warning("[VIDEO] No image to send")
                         continue
                     dat = cv2.imencode(".jpg", self.current_img)[1].tobytes()
                     self.wfile.write(b"--jpgboundary")
@@ -61,7 +76,7 @@ class MJPEGHandler(BaseHTTPRequestHandler):
                 except KeyboardInterrupt:
                     break
                 except Exception as e:  # noqa: BLE001
-                    logger.error(f"Error occurred while streaming: {e}")
+                    _logger.error(f"[VIDEO] Streaming error: {e}")
                     break
             return
         if self.path.endswith(".html"):
@@ -74,7 +89,7 @@ class MJPEGHandler(BaseHTTPRequestHandler):
 
 def start_video_server() -> None:
     """Start the MJPEG HTTP server in the foreground."""
-    logger.info("Starting video server on port 8001")
+    _logger.info("[VIDEO] Starting server on port 8001")
     MJPEGHandler.current_img = None
     httpd = HTTPServer(("0.0.0.0", 8001), MJPEGHandler)
 
@@ -83,7 +98,7 @@ def start_video_server() -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         httpd.server_close()
-        logger.info("Video server stopped.")
+        _logger.info("[VIDEO] Server stopped")
 
 
 def spawn_video_server() -> None:
@@ -94,7 +109,7 @@ def spawn_video_server() -> None:
     try:
         t.start()
     except RuntimeError as e:
-        logger.error(f"Error occurred while spawning video server: {e}")
+        _logger.error(f"[VIDEO] Failed to spawn server: {e}")
         t.join(timeout=1)
 
 

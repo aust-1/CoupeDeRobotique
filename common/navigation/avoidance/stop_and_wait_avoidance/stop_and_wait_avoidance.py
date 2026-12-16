@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from typing import (
-    TYPE_CHECKING,
-    cast,
-)
+from typing import TYPE_CHECKING, cast
 
 from navigation.avoidance.base_avoidance import AvoidanceState, BaseAvoidance
 from navigation.avoidance.stop_and_wait_avoidance.stop_and_wait_avoidance_params import (  # noqa: E501
@@ -23,7 +20,6 @@ if TYPE_CHECKING:
         BaseAcsDetectionProfileParams,
     )
     from navigation.navigator.task import NavigatorTask
-    from navigation.path_planner.base_path_planner import BasePathPlannerPlanPathParams
 
 
 class StopAndWaitAvoidance(BaseAvoidance[StopAndWaitAvoidanceParams]):
@@ -72,23 +68,25 @@ class StopAndWaitAvoidance(BaseAvoidance[StopAndWaitAvoidanceParams]):
                 The trajectory command after processing avoidance logic.
         """
         position: OrientedPoint = ally_zone.point
-        self.logger.debug(
-            f"Handling avoidance at position: {position}, current state: {self.state}",
+        self._logger.debug(
+            f"[NAV:Avoid] Handling avoidance at pos: {position}, state: {self.state}",
         )
 
         # 1. Timeout check
         if self._has_timed_out():
-            self.logger.warning("Avoidance timed out. Aborting task.")
+            self._logger.warning("[NAV:Avoid] Timeout reached - aborting task")
             return self._abort(current_navigator_task, position)
 
+        is_obstacle_detected = self.acs_detector.is_acs_triggered(
+            ally_zone,
+            enemy_zone,
+        )
+
         # 2. Obstacle detected: begin avoidance
-        if (
-            self.acs_detector.is_acs_triggered(ally_zone, enemy_zone)
-            and self.state == AvoidanceState.IDLE
-        ):
-            self.logger.info(
-                f"Obstacle detected. Stopping robot and initiating avoidance. "
-                f"Distance: {ally_zone.point.distance(enemy_zone.point)}",
+        if is_obstacle_detected and self.state == AvoidanceState.IDLE:
+            distance = ally_zone.point.distance(enemy_zone.point)
+            self._logger.warning(
+                f"[NAV:Avoid] Obstacle detected at {distance:.1f}cm - stopping robot",
             )
 
             # Stop the robot and initiate avoidance procedure
@@ -97,46 +95,34 @@ class StopAndWaitAvoidance(BaseAvoidance[StopAndWaitAvoidanceParams]):
             self.state = AvoidanceState.AVOIDING
             current_navigator_task.state = NavigatorTaskState.AVOIDING
             self._start_timer()
-            self.logger.debug(f"Timer started at: {self._avoiding_start_time}")
+            return cmd
+
+        if is_obstacle_detected and self.state == AvoidanceState.AVOIDING:
+            self._logger.debug("[NAV:Avoid] Obstacle still present - keeping stop")
+            cmd = TrajectoryPlanCommand.create_stop_command(current_position=position)
+            current_navigator_task.current_trajectory_command = cmd
             return cmd
 
         # 3. Obstacle cleared: finish avoidance
-        if (
-            self.state == AvoidanceState.AVOIDING
-            and not self.acs_detector.is_acs_triggered(ally_zone, enemy_zone)
-        ):
-            self.logger.info("Obstacle cleared. Replanning trajectory.")
+        if self.state == AvoidanceState.AVOIDING:
+            self._logger.info("[NAV:Avoid] Obstacle cleared - replanning trajectory")
 
-            # Obstacle is no longer detected, replan from current position
-            last_params = cast(
-                "BasePathPlannerPlanPathParams",
-                current_navigator_task.path_planner.last_plan_path_params,
+            self._logger.debug(f"[NAV:Avoid] Replanning from updated start: {position}")
+
+            cmd = (
+                current_navigator_task.start_replanned_trajectory_from_current_position(
+                    position,
+                )
             )
-            last_params.start = position
 
-            self.logger.debug(f"Replanning from updated start: {position}")
-
-            new_path = current_navigator_task.path_planner.plan_path(last_params)
-            current_navigator_task.trajectory_planner.plan_trajectory(new_path)
-            current_navigator_task.trajectory_planner.start_planning()
-
-            self.logger.debug("Trajectory planner reset internal clock.")
             self._reset_timer()
-            self.logger.debug("Timer reset after avoidance completion.")
 
             self.state = AvoidanceState.IDLE
-            current_navigator_task.state = NavigatorTaskState.IN_PROGRESS
 
-            self.logger.info("Avoidance complete. Resuming normal operation.")
-            return cast(
-                "TrajectoryPlanCommand",
-                current_navigator_task.current_trajectory_command,
-            )  # Avoidance complete, continue as normal
+            self._logger.info("[NAV:Avoid] Resuming normal navigation")
+            return cmd
 
         # 4. Continue with original trajectory
-        self.logger.debug(
-            "No avoidance action required. Continuing original trajectory.",
-        )
         return cast(
             "TrajectoryPlanCommand",
             current_navigator_task.current_trajectory_command,

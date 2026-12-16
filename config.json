@@ -9,7 +9,7 @@
       "vid": 5824,
       "pid": 1155,
       "baudrate": 115200,
-      "crc": true,
+      "crc": true
     }
   },
   "rob": {
@@ -54,11 +54,11 @@
         "blue": {
           "first_pickup_zone": 4,
           "second_pickup_zone": 2,
-          "third_pickup_zone": 0,
-          "fourth_pickup_zone": 1,
+          "third_pickup_zone": 1,
+          "fourth_pickup_zone": 17,
           "first_build_zone": 16,
           "second_build_zone": 17,
-          "backstage_zone": 19
+          "backstage_zone": 1
         },
         "yellow": {
           "first_pickup_zone": 9,
@@ -67,7 +67,7 @@
           "fourth_pickup_zone": 6,
           "first_build_zone": 12,
           "second_build_zone": 13,
-          "backstage_zone": 20
+          "backstage_zone": 0
         }
       }
     },
@@ -75,38 +75,51 @@
       "rolling_basis_teensy_ser": 12678590,
       "pids": {
         "linear_position": {
-          "kp": 50,
-          "ki": 20,
-          "kd": 0
+          "kp": 0.03,
+          "ki": 0.0,
+          "kd": 0.02
         },
         "angular_position": {
-          "kp": 20000,
-          "ki": 15000,
-          "kd": 1000.0
+          "kp": 0.3,
+          "ki": 0.001,
+          "kd": 0.025
+        },
+        "left_wheel_position": {
+          "kp": 10.0,
+          "ki": 0.001,
+          "kd": 2.0
+        },
+        "right_wheel_position": {
+          "kp": 10.0,
+          "ki": 0.001,
+          "kd": 2.0
         }
       },
       "speed_profiles": {
         "angular_speed": {
           "slow": {
-            "speed": 1
+            "speed": 1,
+            "min_speed": 0.8
           },
           "default": {
-            "speed": 3.1415
+            "speed": 3.14,
+            "min_speed": 1.0
           },
           "high": {
-            "speed": 5
+            "speed": 5,
+            "min_speed": 1.5
           }
         },
         "linear_speed": {
           "default": {
-            "acceleration": 30,
-            "deceleration": 20,
-            "max_speed": 40
+            "acceleration": 15,
+            "deceleration": 10,
+            "max_speed": 30
           },
           "slow": {
-            "acceleration": 15,
-            "deceleration": 15,
-            "max_speed": 20
+            "acceleration": 5,
+            "deceleration": 5,
+            "max_speed": 10
           }
         }
       }
@@ -200,6 +213,11 @@
       "frontal_detection_angle": 1.570796,
       "semi_circular_detection_angle": 3.141592
     },
+    "ultrasonic": {
+      "trigger_pin": 18,
+      "echo_pin": 24,
+      "stop_distance": 20.0
+    },
     "movement_manager": {
       "movement_resolution": 1,
       "acs_profiles": {
@@ -230,7 +248,7 @@
       }
     },
     "jack": {
-      "pin": 26.0
+      "pin": 17.0
     },
     "bau": {
       "pin": 16.0
@@ -238,8 +256,8 @@
   },
   "arena": {
     "border_buffer": 5,
-    "obstacle_buffer": 10,
-    "chunk_size": 5,
+    "obstacle_buffer": 5,
+    "chunk_size": 10,
     "forbidden_cover_threshold": 0.1
   }
 }

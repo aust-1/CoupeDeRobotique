@@ -1,8 +1,11 @@
-"""Main entry point to run the Boombot demo on the Raspberry Pi."""
+"""Main entry point to run the botladyyy demo on the Raspberry Pi."""
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
+import time
 
 from loggerplusplus import Logger, LogLevels
 from taskbrain import DictProxyAccessor
@@ -10,14 +13,20 @@ from ws_comms import WSender, WServer, WServerRouteManager, WSreceiver
 
 from a_config_loader import CONFIG
 from arena.base_arena.arena_zones import AllyZone
-from arena.show_arena import ShowArena
-from brains import MainBrain
+from arena.winter_arena import WinterArena
+from brains.main_brain import MainBrain
 from geometry import OrientedPoint
 from navigation.navigator.task import NavigatorTaskParams
-from sensors import Inputs, Lidar, LidarDummy
+from sensors import Inputs, Lidar, LidarDummy, UltrasonicDistanceSensor
+
+_logger = Logger(
+    identifier="Main",
+    follow_logger_manager_rules=True,
+)
 
 # ====== Main ======
 if __name__ == "__main__":
+    _logger.info("[INIT] Initializing all systems...")
     # region ====== Initialization ======
 
     # Loggers
@@ -61,7 +70,7 @@ if __name__ == "__main__":
         follow_logger_manager_rules=True,
     )
     logger_lidar = Logger(
-        identifier="Lidar",
+        identifier="DistanceSensor",
         follow_logger_manager_rules=True,
     )
 
@@ -116,7 +125,7 @@ if __name__ == "__main__":
     # Sensors
     # Lidar
     if CONFIG.LIDAR_DUMMY:
-        lidar: Lidar | LidarDummy = LidarDummy(
+        lidar: Lidar | LidarDummy | UltrasonicDistanceSensor = LidarDummy(
             logger=logger_lidar,
             min_angle=CONFIG.LIDAR_MIN_ANGLE,
             max_angle=CONFIG.LIDAR_MAX_ANGLE,
@@ -125,18 +134,16 @@ if __name__ == "__main__":
             min_distance=CONFIG.LIDAR_MIN_DISTANCE_DETECTION,
         )
     else:
-        lidar = Lidar(
+        lidar = UltrasonicDistanceSensor(
             logger=logger_lidar,
-            min_angle=CONFIG.LIDAR_MIN_ANGLE,
-            max_angle=CONFIG.LIDAR_MAX_ANGLE,
-            unit_angle=CONFIG.LIDAR_ANGLES_UNIT,
-            unit_distance=CONFIG.LIDAR_DISTANCES_UNIT,
-            min_distance=CONFIG.LIDAR_MIN_DISTANCE_DETECTION,
+            trigger_pin=CONFIG.ULTRASONIC_TRIGGER_PIN,
+            echo_pin=CONFIG.ULTRASONIC_ECHO_PIN,
+            stop_distance=CONFIG.ULTRASONIC_STOP_DISTANCE,
         )
 
     # Environment
     # Arena
-    arena = ShowArena(
+    arena = WinterArena(
         logger=logger_show_arena,
         border_buffer=CONFIG.ARENA_BORDER_BUFFER,
         obstacle_buffer=CONFIG.ARENA_OBSTACLE_BUFFER,
@@ -147,7 +154,14 @@ if __name__ == "__main__":
 
     # os.chdir("/home/dvb/CoupeDeRobotique/robot1/rasp")
     # Jack
-    inputs = Inputs(pin_jack=CONFIG.JACK_PIN, pin_bau=CONFIG.BAU_PIN)
+    full_dummy_mode = (
+        CONFIG.LIDAR_DUMMY and CONFIG.ROLLING_BASIS_DUMMY and CONFIG.ACTUATORS_DUMMY
+    )
+    inputs = Inputs(
+        pin_jack=CONFIG.JACK_PIN,
+        pin_bau=CONFIG.BAU_PIN,
+        use_dummy_gpio=full_dummy_mode,
+    )
 
     # Movement
     # Movement manager
@@ -156,7 +170,7 @@ if __name__ == "__main__":
 
     # Brain
     # Register object types that must be shared between processes
-    DictProxyAccessor.add_serializable_type(ShowArena, arena)
+    DictProxyAccessor.add_serializable_type(WinterArena, arena)
     DictProxyAccessor.add_serializable_type(OrientedPoint)
     DictProxyAccessor.add_serializable_type(NavigatorTaskParams)
     DictProxyAccessor.add_serializable_type(AllyZone)
@@ -179,9 +193,29 @@ if __name__ == "__main__":
         ws_server.add_background_task(routine)
 
     def force_kill_all_python() -> None:
-        """Kill all running Python processes using pkill -9 python."""
-        subprocess.run(["pkill", "-9", "python"], check=False)  # noqa: S607
-        logger_brain.fatal("All Python processes killed.")
+        """Gracefully stop child Python processes and keep parent alive."""
+        brain.should_export_debug_report = True
+        time.sleep(0.5)
+        parent_pid = str(os.getpid())
+        subprocess.run(["pkill", "-INT", "-P", parent_pid, "python"], check=False)  # noqa: S607
+        time.sleep(1.0)
+        subprocess.run(["pkill", "-TERM", "-P", parent_pid, "python"], check=False)  # noqa: S607
+        logger_brain.fatal("[SHUTDOWN] Child Python processes terminated.")
+
+    logger_brain.info("[INIT] All systems initialized successfully")
+    logger_brain.info("[INIT] Starting WebSocket server...")
+
+    args_launch = sys.argv
+    if "-i" in args_launch:
+        logger_brain.info("Opening iihm...")
+        try:
+            subprocess.Popen([  # pylint: disable=consider-using-with
+                "chromium",
+                "--no-sandbox",
+                "/home/dvb/CoupeDeRobotique/robot1/rasp/WebUI/index.html",
+            ])
+        except FileNotFoundError:
+            logger_brain.warning("Chromium not found.")
 
     ws_server.add_shutdown_task(force_kill_all_python)
     ws_server.run()

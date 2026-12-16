@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from functools import wraps
@@ -54,7 +55,7 @@ class Com:
                 Enables dummy mode for testing. Defaults to ``False``.
         """
         # Initialize init variables
-        self.logger: Logger = logger
+        self._logger: Logger = logger
         self.serial_number: int = serial_number
         self.vid: int = vid
         self.pid: int = pid
@@ -98,11 +99,11 @@ class Com:
 
         if device_found is None:
             if self.enable_dummy:
-                self.logger.info("Dummy mode")
+                self._logger.info("[USB_COM] Dummy mode enabled")
                 device_found = DummySerial()
             else:
-                msg = "No Device found!"
-                self.logger.critical(msg)
+                msg = "[USB_COM] No device found"
+                self._logger.critical(msg)
                 raise ComError(msg)
 
         return device_found
@@ -137,7 +138,9 @@ class Com:
                     self._crc8.reset()
                     self._crc8.update(msg)
                     if self._crc8.digest() != crc:
-                        self.logger.warning(f"Invalid CRC8, sending NACK ... [{crc}]")
+                        self._logger.warning(
+                            f"[USB_COM] Invalid CRC8, sending NACK [{crc}]",
+                        )
                         self.send_bytes(Messages.NACK.to_bytes())  # send NACK
                         self._crc8.reset()
                         continue
@@ -149,35 +152,34 @@ class Com:
                 len_msg = msg[-1]
 
                 if len_msg > len(msg):
-                    self.logger.warning(
-                        "Received Teensy message that does not match declared length "
-                        f"{msg.hex(sep=' ')}",
+                    self._logger.warning(
+                        f"[USB_COM] Message length mismatch: {msg.hex(sep=' ')}",
                     )
                     continue
                 try:
                     if msg[0] == NACK_ID:
-                        self.logger.warning("Received a NACK")
+                        self._logger.warning("[USB_COM] Received NACK")
                         if self.last_message is not None:
                             self.send_bytes(self.last_message)
-                            self.logger.info(
-                                f"Sending back message : {self.last_message[0]}",
+                            self._logger.info(
+                                f"[USB_COM] Resending message: {self.last_message[0]}",
                             )
                             self.last_message = None
                     else:
                         self.message_id_callback.get(
                             msg[0],
-                            lambda x: self.logger.error(
-                                f"Unknown message type ! msg: {x}",
+                            lambda x: self._logger.error(
+                                f"[USB_COM] Unknown message type: {x}",
                             ),
                         )(msg[1:-1])
 
                 except Exception as e:  # noqa: BLE001
-                    self.logger.error(f"Received message handling crashed :\n{e}")
+                    self._logger.error(f"[USB_COM] Message handling crashed: {e}")
                     time.sleep(0.5)  # Wait to avoid spamming the logs
 
             except Exception as e:  # noqa: BLE001
-                self.logger.critical(
-                    f"Device connection seems to be closed, teensy crashed ? [{e}]",
+                self._logger.critical(
+                    f"[USB_COM] Connection closed, Teensy crashed? [{e}]",
                 )
                 time.sleep(0.5)  # Wait to avoid spamming the logs
 
@@ -204,7 +206,7 @@ class Com:
         ) -> Any:  # noqa: ANN401
             # Check if the self.enable_dummy attribute is disabled (False)
             if self.enable_dummy:
-                self.logger.debug(f"[DUMMY] {func.__name__} was called")
+                self._logger.debug(f"[USB_COM:Dummy] {func.__name__} called")
                 return None  # Prevents the function from executing
 
             # Execute the function normally
@@ -248,8 +250,40 @@ class Com:
             iid (int): Message ID to associate with the callback.
         """
         if self.message_id_callback.get(iid) is not None:
-            self.logger.warning(f"Callback for message id {iid} already exists !")
+            self._logger.warning(
+                f"[USB_COM] Callback for message ID {iid} already exists",
+            )
 
         self.message_id_callback[iid] = func
+
+    def reconnect(self, *, timeout_s: float = 5.0, retry_delay_s: float = 0.5) -> bool:
+        """Reconnect the serial device after a reset.
+
+        Args:
+            timeout_s (float):
+                Maximum time to wait for reconnection in seconds. Defaults to 5.0.
+            retry_delay_s (float):
+                Time to wait between reconnection attempts in seconds. Defaults to 0.5.
+
+        Returns:
+            bool: True if a device was found and reconnected.
+        """
+        if self.enable_dummy:
+            return True
+
+        with contextlib.suppress(Exception):
+            self._device.close()
+
+        start_time = time.time()
+        while time.time() - start_time < timeout_s:
+            try:
+                self._device = self._get_serial()
+                self._logger.info("[USB_COM] Reconnected to Teensy")
+            except ComError:
+                time.sleep(retry_delay_s)
+            else:
+                return True
+        self._logger.critical("[USB_COM] Failed to reconnect to Teensy")
+        return False
 
     # endregion

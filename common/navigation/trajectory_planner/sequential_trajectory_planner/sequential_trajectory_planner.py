@@ -55,9 +55,19 @@ class SequentialTrajectoryPlanner(
         self.segments_mapper: SegmentMapper | None = None
         self._last_call_time: float = 0.0
         self._is_backward: bool = self.params.direction == Direction.BACKWARD
+        self._fallback_stop_position: OrientedPoint = OrientedPoint((0.0, 0.0), 0.0)
+        self._empty_path_warning_emitted: bool = False
 
     @staticmethod
     def _normalize_angle(angle: float) -> float:
+        """Normalize angle to [-pi, pi).
+
+        Args:
+            angle (float): Angle in radians.
+
+        Returns:
+            float: Normalized angle in radians.
+        """
         angle = (angle + math.pi) % (2 * math.pi)
         if angle < 0:
             angle += 2 * math.pi
@@ -76,22 +86,29 @@ class SequentialTrajectoryPlanner(
 
         Returns:
             RotationSegment: Segment rotating in place to face the waypoint.
-        """
-        # Compute the absolute heading of the line from start to target
-        path_heading = math.atan2(target.y - start.y, target.x - start.x)
-        # If reversing, we want the rear to face the target: add π to the heading
-        desired_heading = path_heading + (math.pi if self._is_backward else 0)
 
-        # Compute minimal rotation from current heading to ``desired_heading``
-        delta_theta = self._normalize_angle(desired_heading - start.theta)
+        Raises:
+            ValueError: If `start.theta` is None.
+        """
+        if start.theta is None:
+            msg = "Start orientation (theta) must be defined."
+            raise ValueError(msg)
+
+        # Compute the absolute heading of the line from start to target
+        path_theta = start.angle(target)
+        # If reversing, we want the rear to face the target: add π to the heading
+        desired_theta = path_theta + (math.pi if self._is_backward else 0)
+
+        # Compute minimal rotation from current heading to ``desired_theta``
+        delta_theta = self._normalize_angle(desired_theta - start.theta)
 
         # Build the intermediate oriented point after rotation
-        intermediate_pose = OrientedPoint(start.x, start.y, start.theta + delta_theta)
+        intermediate_position = OrientedPoint(start.x, start.y, desired_theta)
 
         # Create and return the rotation segment
         return RotationSegment(
             start_position=start,
-            end_position=intermediate_pose,
+            end_position=intermediate_position,
             duration=self.speed_profiler.angular_speed_profile.get_total_duration(
                 abs(delta_theta),
             ),
@@ -112,7 +129,14 @@ class SequentialTrajectoryPlanner(
 
         Returns:
             RotationSegment: Segment rotating in place to align with target orientation.
+
+        Raises:
+            ValueError: If `start.theta` or `target.theta` is None.
         """
+        if start.theta is None or target.theta is None:
+            msg = "Start and target orientation (theta) must be defined."
+            raise ValueError(msg)
+
         # Desired final heading: target.theta plus π if reversing
         desired_theta = target.theta + (math.pi if self._is_backward else 0)
 
@@ -120,12 +144,12 @@ class SequentialTrajectoryPlanner(
         delta_theta = self._normalize_angle(desired_theta - start.theta)
 
         # Build the intermediate oriented point after rotation
-        intermediate_pose = OrientedPoint(start.x, start.y, desired_theta)
+        intermediate_position = OrientedPoint(start.x, start.y, desired_theta)
 
         # Create and return the rotation segment
         return RotationSegment(
             start_position=start,
-            end_position=intermediate_pose,
+            end_position=intermediate_position,
             duration=self.speed_profiler.angular_speed_profile.get_total_duration(
                 abs(delta_theta),
             ),
@@ -171,6 +195,9 @@ class SequentialTrajectoryPlanner(
         Args:
             path (list[OrientedPoint]): List of oriented points representing the path.
         """
+        if path:
+            self._fallback_stop_position = path[-1]
+
         # Initialize the segment list
         segments: list[BaseSegment] = []
         # Iterate over each pair of consecutive waypoints
@@ -179,7 +206,10 @@ class SequentialTrajectoryPlanner(
             target = path[i + 1]
 
             # 1. Compute rotation to face the next waypoint
-            rotation_segment = self._compute_rotation_segment_to_be_front(start, target)
+            rotation_segment = self._compute_rotation_segment_to_be_front(
+                start,
+                target,
+            )
             segments.append(rotation_segment)
 
             # 2. Compute straight-line segment to reach the waypoint
@@ -192,8 +222,9 @@ class SequentialTrajectoryPlanner(
             # 3. Compute rotation to align with waypoint orientation
             # Apply to intermediates if ``respect_intermediate_orientation`` is set
             # or to the final goal if ``respect_goal_orientation`` is set
-            if self.params.respect_intermediate_orientation or (
-                self.params.respect_goal_orientation and i == len(path) - 2
+            if target.theta is not None and (
+                self.params.respect_intermediate_orientation
+                or (self.params.respect_goal_orientation and i == len(path) - 2)
             ):
                 rotation_segment = (
                     self._compute_rotation_segment_to_get_same_orientation(
@@ -212,6 +243,12 @@ class SequentialTrajectoryPlanner(
 
             # 4. Add a stop segment if a pause is configured
             if self.params.step_sleep_delay > 0:
+                if target.theta is None:
+                    target = OrientedPoint(
+                        target.x,
+                        target.y,
+                        straight_segment.end_position.theta,
+                    )
                 segments.append(
                     StopSegment(
                         start_position=target,
@@ -222,6 +259,12 @@ class SequentialTrajectoryPlanner(
 
         # Store the mapped segments for execution
         self.segments_mapper = SegmentMapper(segments)
+        self._empty_path_warning_emitted = False
+
+        if not segments:
+            self._logger.warning(
+                "[NAV:Trajectory] Empty trajectory generated; robot will hold position.",
+            )
 
     @BaseTrajectoryPlanner.ensure_planning_started
     def get_plan(self) -> TrajectoryPlanCommand:
@@ -232,6 +275,7 @@ class SequentialTrajectoryPlanner(
 
         Raises:
             RuntimeError: If the trajectory has not been planned yet.
+            ValueError: If required orientation data is missing for segment computation.
             TypeError: If the segment type is unsupported.
         """
         # Get the current time elapsed
@@ -241,6 +285,19 @@ class SequentialTrajectoryPlanner(
         if self.segments_mapper is None:
             msg = "Trajectory has not been planned yet."
             raise RuntimeError(msg)
+
+        if not self.segments_mapper.segments:
+            if not self._empty_path_warning_emitted:
+                self._logger.warning(
+                    "[NAV:Trajectory] get_plan() called with no segments; "
+                    " returning stop command.",
+                )
+                self._empty_path_warning_emitted = True
+
+            return TrajectoryPlanCommand.create_stop_command(
+                current_position=self._fallback_stop_position,
+            )
+
         segment, local_time = self.segments_mapper.get_segment_at_time(time_elapsed)
 
         # If no segment is found -> plan is over -> stop the robot at the end path
@@ -251,6 +308,10 @@ class SequentialTrajectoryPlanner(
 
         # If the segment is a rotation segment
         elif isinstance(segment, RotationSegment):
+            if segment.start_position.theta is None:
+                msg = "Segment start position theta must be defined for rotation."
+                raise ValueError(msg)
+
             th_rotation: float = self.speed_profiler.angular_speed_profile.get_distance(
                 time_elapsed=local_time,
                 distance=segment.rotation,
@@ -265,14 +326,23 @@ class SequentialTrajectoryPlanner(
                     th_theta,
                 ),
                 linear_speed=0.0,
-                angular_speed=self.speed_profiler.angular_speed_profile.get_speed(
-                    time_elapsed=local_time,
-                    distance=segment.rotation,
+                angular_speed=(
+                    self.speed_profiler.angular_speed_profile.get_speed(
+                        time_elapsed=local_time,
+                        distance=segment.rotation,
+                    )
+                    * segment.sign
                 ),
             )
 
         # If the segment is a straight segment
         elif isinstance(segment, StraightSegment):
+            if segment.start_position.theta is None:
+                msg = (
+                    "Segment start position theta must be defined for straight segment."
+                )
+                raise ValueError(msg)
+
             th_distance: float = self.speed_profiler.linear_speed_profile.get_distance(
                 time_elapsed=local_time,
                 distance=abs(
@@ -297,11 +367,14 @@ class SequentialTrajectoryPlanner(
 
             trajectory_plan_command = TrajectoryPlanCommand(
                 position=OrientedPoint(th_x, th_y, segment.start_position.theta),
-                linear_speed=self.speed_profiler.linear_speed_profile.get_speed(
-                    time_elapsed=local_time,
-                    distance=abs(
-                        segment.distance,
-                    ),  # IMPORTANT: Use distance parameter to get the th speed
+                linear_speed=(
+                    self.speed_profiler.linear_speed_profile.get_speed(
+                        time_elapsed=local_time,
+                        distance=abs(
+                            segment.distance,
+                        ),  # IMPORTANT: Use distance parameter to get the th speed
+                    )
+                    * (-1 if self._is_backward else 1)
                 ),
                 angular_speed=0.0,
             )
@@ -335,4 +408,8 @@ class SequentialTrajectoryPlanner(
         if self.segments_mapper is None:
             msg = "Trajectory has not been planned yet."
             raise RuntimeError(msg)
+
+        if not self.segments_mapper.cumulative_durations:
+            return 0.0
+
         return self.segments_mapper.cumulative_durations[-1]

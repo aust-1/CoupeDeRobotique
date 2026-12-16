@@ -51,7 +51,7 @@ class BaseAvoidance[PARAMSTYPE: BaseAvoidanceParams](ABC):
             logger (Logger | None, optional): Logger instance for debugging.
                 Defaults to ``None``.
         """
-        self.logger: Logger = logger or Logger(
+        self._logger: Logger = logger or Logger(
             identifier=self.__class__.__name__,
             follow_logger_manager_rules=True,
         )
@@ -59,6 +59,11 @@ class BaseAvoidance[PARAMSTYPE: BaseAvoidanceParams](ABC):
 
         self.acs_detector = AcsDetectionProfileFactory.instantiate(
             params=acs_detection_profile_params,
+        )
+        self._logger.debug(
+            "[NAV:Avoid] Initialized "
+            f"{self.__class__.__name__} with "
+            f"{self.acs_detector.__class__.__name__}",
         )
 
         self.state: AvoidanceState = AvoidanceState.IDLE
@@ -138,9 +143,7 @@ class BaseAvoidance[PARAMSTYPE: BaseAvoidanceParams](ABC):
         """
         self.state = AvoidanceState.ABORTED
         task.state = NavigatorTaskState.AVOIDING
-        cmd = TrajectoryPlanCommand.create_stop_command(
-            current_position=position,
-        )
+        cmd = TrajectoryPlanCommand.create_stop_command(current_position=position)
         task.current_trajectory_command = cmd
         self._reset_timer()
         return cmd

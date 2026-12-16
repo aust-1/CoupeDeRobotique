@@ -1,5 +1,6 @@
 #include "lidar_pami.h"
-#include "spdlog/spdlog.h"
+
+#include "../../../include/config.h"
 
 lidar_pami::lidar_pami(HardwareSerial& serialPort,
                        int8_t rxPin,
@@ -19,7 +20,7 @@ void lidar_pami::begin(uint32_t baud) {
     delay(100);
     sendScanCommand();
 
-    spdlog::debug("lidar_pami: scan command sent");
+    DEBUG_PRINTLN("lidar_pami: scan command sent");
 }
 
 void lidar_pami::sendScanCommand() {
@@ -33,7 +34,6 @@ bool lidar_pami::readFrame() {
         uint8_t b = _serial.read();
 
         if (_bufferIndex == 0 && b != FRAME_HEADER) {
-            // skip until header byte found
             continue;
         }
 
@@ -66,10 +66,76 @@ bool lidar_pami::obstacleAhead(uint16_t distanceMin) {
         return false;  // no valid points
     mean /= validCount;
 
-    spdlog::debug("Mean distance: {}", mean);
+    DEBUG_PRINTF("Mean distance: %f\n", mean);
 
     return mean < distanceMin;
 }
+bool lidar_pami::obstacleDirectlyAhead(uint16_t distanceMin) {
+    // On initialise le minimum à une valeur très haute (plus grande que la portée max de 300)
+    uint16_t minDistance = 1000; 
+    bool validPointFound = false;
+    
+    // On regarde le CENTRE (Index ~70 à ~90 sur les 160 points)
+    // Cela correspond au "nez" du robot
+    int startIdx = (POINT_COUNT / 2) - 10; 
+    int endIdx   = (POINT_COUNT / 2) + 10; 
+
+    for (int i = 0; i <= 20; ++i) {
+        
+        uint16_t idx = HEADER_LEN + ENV_LEN + (i * 2);
+        
+        // Reconstruction de la valeur sur 16 bits
+        uint16_t raw = _buffer[idx] | (_buffer[idx + 1] << 8);
+        uint16_t distance = raw & 0x01FF; // Masque 9 bits
+        
+        // --- LOGIQUE DE FILTRAGE ---
+        
+        // On ignore :
+        // 1. Les 0 (erreurs ou trop près)
+        // 2. Les valeurs > 300 (l'infini pour le GS2)
+        // 3. Les valeurs < 25 (zone aveugle du capteur)
+        if (distance > 25 && distance < 300) {
+            
+            // C'EST ICI QUE TOUT CHANGE :
+            // On cherche la distance la plus PETITE (l'objet le plus proche)
+            if (distance < minDistance) {
+                minDistance = distance;
+            }
+            validPointFound = true;
+        }
+    }
+    for (int i = 140; i <= 159; ++i) {
+        
+        uint16_t idx = HEADER_LEN + ENV_LEN + (i * 2);
+        
+        // Reconstruction de la valeur sur 16 bits
+        uint16_t raw = _buffer[idx] | (_buffer[idx + 1] << 8);
+        uint16_t distance = raw & 0x01FF; // Masque 9 bits
+        
+        // --- LOGIQUE DE FILTRAGE ---
+        
+        // On ignore :
+        // 1. Les 0 (erreurs ou trop près)
+        // 2. Les valeurs > 300 (l'infini pour le GS2)
+        // 3. Les valeurs < 25 (zone aveugle du capteur)
+        if (distance > 25 && distance < 300) {
+            
+            // C'EST ICI QUE TOUT CHANGE :
+            // On cherche la distance la plus PETITE (l'objet le plus proche)
+            if (distance < minDistance) {
+                minDistance = distance;
+            }
+            validPointFound = true;
+        }
+    }
+    
+    // Si le capteur n'a rien vu de valide dans cette zone (que du noir ou du vide total)
+    if (!validPointFound) return false; 
+    
+    // Si l'objet le plus proche est inférieur au seuil -> OBSTACLE !
+    return minDistance < distanceMin;
+}
+
 
 bool lidar_pami::isTiretteOn(uint16_t threshold) {
     float mean = 0.0f;
@@ -81,23 +147,22 @@ bool lidar_pami::isTiretteOn(uint16_t threshold) {
     }
     mean /= POINT_COUNT;
 
-    spdlog::debug("Mean distance: {}", mean);
+    DEBUG_PRINTF("Mean distance: %f\n", mean);
 
     return mean < threshold;
 }
 
-void lidar_pami::loop() {
+void lidar_pami::update() {
     if (_serial.available()) {
         if (readFrame()) {
             if (_onReceiveCallback != nullptr) {
-                _onReceiveCallback();  // call the user-defined callback
+                _onReceiveCallback();
             }
-            _onReceiveCallback();
-            spdlog::debug("lidar_pami: frame read");
         }
     }
 }
+
 void lidar_pami::onReceive(void (*callback)()) {
     _onReceiveCallback = callback;
-    spdlog::debug("lidar_pami: onReceive callback set");
+    DEBUG_PRINTLN("lidar_pami: onReceive callback set");
 }
